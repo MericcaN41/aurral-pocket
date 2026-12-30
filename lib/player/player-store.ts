@@ -15,6 +15,7 @@ import {
 } from "@/lib/player/player-state";
 import type { SavedQueue } from "@/lib/player/saved-queue";
 import {
+  isSongOf,
   queueEntryId,
   type PlayerAlbumContext,
   type PlayerTrack,
@@ -43,6 +44,7 @@ export const trackStartedListeners = createListeners<[PlayerTrack]>();
 export const progressListeners = createListeners<[PlaybackProgress]>();
 export const playbackStateChangeListeners = createListeners<[PlaybackState]>();
 export const playbackFailedListeners = createListeners();
+export const sourceFailedListeners = createListeners<[PlayerTrack]>();
 /** The listener paused the phone's player from the app's own controls. */
 export const listenerPauseListeners = createListeners();
 /** A track moved past, or paused on, because its conversion never came. */
@@ -104,6 +106,15 @@ export function onPlaybackStateChange(
 export function onPlaybackFailed(listener: () => void): () => void {
   wireEngineEvents();
   return playbackFailedListeners.add(listener);
+}
+
+/**
+ * Hear about each failure to play a track, also one the engine tries again or
+ * moves past. Returns unsubscribe.
+ */
+export function onSourceFailed(listener: Listener<PlayerTrack>): () => void {
+  wireEngineEvents();
+  return sourceFailedListeners.add(listener);
 }
 
 /** Hear about a preview the player found nothing to play for. Returns unsubscribe. */
@@ -490,6 +501,29 @@ export function usePlaybackState(): PlaybackState {
     getPlaybackState,
     getPlaybackState,
   );
+}
+
+/** Whether the player is on the song a row names by `trackId`, for a tap. */
+export function isPlayerOn(trackId: string): boolean {
+  return isSongOf(getDisplayedTrack(), trackId);
+}
+
+/**
+ * What playback is doing on the song a row names by `trackId`, or null while
+ * the player is on another. A list has a row for every song, so only the rows
+ * this changes for re-render.
+ */
+export function usePlaybackStateOf(trackId: string): PlaybackState | null {
+  const getStateOf = () => (isPlayerOn(trackId) ? getPlaybackState() : null);
+  return useSyncExternalStore(subscribeTrackAndState, getStateOf, getStateOf);
+}
+
+function subscribeTrackAndState(listener: () => void): () => void {
+  const unsubscribers = [
+    subscribeDisplayedTrack(listener),
+    subscribePlaybackState(listener),
+  ];
+  return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
 }
 
 /** Position and duration, updated once a second. For progress displays only. */

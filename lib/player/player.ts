@@ -1,10 +1,13 @@
+import { IS_IOS } from "@/constants/platform";
 import {
   clearSavedQueue,
   readSavedQueue,
   restorableTracks,
+  savePosition,
   saveQueue,
   streamAnswer,
   savedQueueTracks,
+  type SavedQueue,
 } from "@/lib/player/saved-queue";
 import { notePlayer } from "@/lib/player/player-log";
 import {
@@ -51,6 +54,7 @@ import {
   listenerPauseListeners,
   missingFileListeners,
   playbackFailedListeners,
+  sourceFailedListeners,
   publishSeekHere,
   playbackStateChangeListeners,
   previewLoadingListeners,
@@ -131,6 +135,7 @@ import {
   cachedFilePath,
   checkConversion,
   conversionEndsBefore,
+  dropUnplayableFile,
   markPlayed,
   onCachedFilesChange,
   sessionRefused,
@@ -200,6 +205,7 @@ export {
 export {
   controlledDevice,
   hasQueue,
+  isPlayerOn,
   onCastFailed,
   onPlayerHereChange,
   onShownProgress,
@@ -220,6 +226,7 @@ export {
   onListenerPause,
   onMissingFile,
   onPlaybackFailed,
+  onSourceFailed,
   onPlaybackStateChange,
   onPreviewLoading,
   onPreviewMissing,
@@ -232,6 +239,7 @@ export {
   useHasQueue,
   useNextTrack,
   usePlaybackState,
+  usePlaybackStateOf,
   usePlayerModes,
   useProgress,
   useQueue,
@@ -304,8 +312,10 @@ const PLAYLIST_NAME = "Aurral";
 const resolvingEntries = new Set<string>();
 /** Failed conversion streams waiting on Aurral, by playlist and queue entry. */
 const recoveringEntries = new Set<string>();
-/** Files found gone that the player is finding another source for, likewise. */
+/** Files that failed that the player is finding another source for, likewise. */
 const lostFileEntries = new Set<string>();
+/** Files that failed in the queue. Their stream can come too late for their turn. */
+const failedInQueue = new Set<string>();
 /** Preview failures being handled, by playlist, queue entry and stream. */
 const failingPreviews = new Set<string>();
 /**
@@ -344,7 +354,29 @@ onEngineConfigured(() => {
   showModesOnButtons();
   TrackPlayer.onTracksNeedUpdate((tracks) => {
     if (handOffCarPicks(tracks)) return;
-    void resolveEngineTracks(tracks).catch(() => {});
+    // The iPhone's engine asks about a track that has a source only once it
+    // failed: a file while it waits its turn, and a stream that iOS can move
+    // past before the engine gives up.
+    const toResolve = tracks.filter(({ id, url }) => {
+      const item = player.queueOrder[entryIndex(id)];
+      if (!item || url === "") return true;
+      if (!url.startsWith("/")) {
+        sourceFailedListeners.emit(item);
+        return true;
+      }
+      // It also asks about a current one that only stalls. Dropping a file
+      // gives the engine its stream, as clearing the cache does.
+      if (
+        id === entryIdOf(player.currentEventTrack) ||
+        !enginePathExists(url) ||
+        !dropUnplayableFile(item.id, url)
+      ) {
+        return true;
+      }
+      failedInQueue.add(`${player.currentPlaylistId}:${id}`);
+      return false;
+    });
+    void resolveEngineTracks(toResolve).catch(() => {});
   });
 });
 
@@ -864,10 +896,10 @@ function recoverConversion(wasPlaying: boolean): void {
 
 /**
  * The engine stopped on a file that's gone, as when Android clears the cache
- * folder for room while the app runs. The track plays on from its stream, or
- * offline the nearest track on the phone plays, with a word on why. With no
- * other source, the player moves on. A file that's still there failed for
- * another reason, and is left as it was.
+ * folder for room while the app runs, or on a fetched one that won't play,
+ * which is dropped. The track plays on from its stream, or offline the nearest
+ * track on the phone plays, with a word on why. With no other source, the
+ * player moves on. A saved file that's still there is left as it was.
  */
 function recoverLostFile(wasPlaying: boolean): void {
   const playlist = player.currentPlaylistId;
@@ -892,25 +924,28 @@ function recoverLostFile(wasPlaying: boolean): void {
     // progress here.
     const position = engine.currentPosition;
     const item = player.queueOrder[entryIndex(entry)];
-    // A file's path starts with "/"; a stream's failure is another matter.
-    if (!item || onEngine?.id !== entry || !onEngine.url.startsWith("/")) {
-      return;
-    }
-    if (!wanted() || enginePathExists(onEngine.url)) return;
+    if (!item || onEngine?.id !== entry || !wanted()) return;
+    // A file's path starts with "/"; a stream's failure is another matter,
+    // unless it only just took the place of a file that failed.
+    const isFile = onEngine.url.startsWith("/");
+    const cameTooLate = failedInQueue.delete(key) && position < 1;
+    if (!isFile && !cameTooLate) return;
+    const isThere = isFile && enginePathExists(onEngine.url);
+    if (isThere && !dropUnplayableFile(item.id, onEngine.url)) return;
     const lostSave = forgetLostSave(item.id);
     if (isUnplayableNow(entry)) {
       skipUnplayable(entry, 1, wasPlaying, lostSave);
       return;
     }
     const source = toEngineTrack(item);
-    if (source.url === onEngine.url) {
+    if (source.url === onEngine.url && !cameTooLate) {
       // Nothing names another source yet, as for a file being saved again.
       notePlayer(`file gone with no other source, moving on entry=${entry}`);
       skipUnplayable(entry, 1, wasPlaying, true);
       return;
     }
     notePlayer(
-      `file gone, playing on from the stream entry=${entry} at=${Math.floor(position)}s`,
+      `file ${isThere || cameTooLate ? "won't play" : "gone"}, playing on from the stream entry=${entry} at=${Math.floor(position)}s`,
     );
     // Partway in, as after a seek, it picks up there, as a rebuilt queue does.
     if (position >= 1) {
@@ -920,6 +955,15 @@ function recoverLostFile(wasPlaying: boolean): void {
         duration,
         ...(wasPlaying ? { resumesPlaying: true } : {}),
       };
+    }
+    // iOS never loads what's put in a failed track's place.
+    if (IS_IOS) {
+      await inTurn(async () => {
+        // A tap shows its track before the engine is on it.
+        if (!wanted() || entryIdOf(player.displayedTrack) !== entry) return;
+        await rebuildQueue({ position, duration, plays: wasPlaying });
+      });
+      return;
     }
     await resolveEngineTracks([source]);
     if (!wanted()) return;
@@ -2417,7 +2461,8 @@ function persistQueue(position?: number, baseline = false): void {
   if (items.length === 0) return;
 
   player.lastSavedPosition = position ?? currentPosition();
-  const record = {
+  const record: SavedQueue = {
+    savedAt: Date.now(),
     items,
     originalIds: player.originalOrder.map(queueEntryId),
     currentId: entryIdOf(player.displayedTrack),
@@ -2428,11 +2473,43 @@ function persistQueue(position?: number, baseline = false): void {
     repeat: player.repeatMode,
     station: player.queueStation,
   };
+  player.lastSaved = { record, order: player.queueOrder };
   player.lastSave = player.lastSave
     .then(() => saveQueue(record))
     .catch(() => {});
   const saved = { queue: record, playing: isPlaybackActive(), baseline };
   queueSavedListeners.emit(saved);
+}
+
+/**
+ * The position alone, for a tick: a long queue runs to hundreds of kilobytes.
+ * A queue that isn't the one last saved is written whole.
+ */
+function persistPosition(position: number): void {
+  if (player.restoringQueue) return;
+  const last = player.lastSaved;
+  if (
+    last?.order !== player.queueOrder ||
+    last.record.currentId !== entryIdOf(player.displayedTrack)
+  ) {
+    persistQueue(position);
+    return;
+  }
+
+  player.lastSavedPosition = position;
+  const record: SavedQueue = {
+    ...last.record,
+    positionSeconds: position,
+    durationSeconds: player.progressSnapshot.duration,
+  };
+  player.lastSave = player.lastSave
+    .then(() => savePosition(record))
+    .catch(() => {});
+  queueSavedListeners.emit({
+    queue: record,
+    playing: isPlaybackActive(),
+    baseline: false,
+  });
 }
 
 /** A new play saves and shows its position before the engine reports one. */
@@ -3176,7 +3253,7 @@ function wireEngineEvents(): void {
       Math.abs(position - player.lastSavedPosition) >=
       POSITION_SAVE_INTERVAL_SECONDS
     ) {
-      persistQueue(position);
+      persistPosition(position);
     }
   }
   callbackManager.subscribeToPlaybackState(
@@ -3246,6 +3323,7 @@ function wireEngineEvents(): void {
           return;
         }
         playbackFailedListeners.emit();
+        if (failed) sourceFailedListeners.emit(failed);
         if (
           failed?.isPreview &&
           (player.casting || player.streamed?.entryId === queueEntryId(failed))
