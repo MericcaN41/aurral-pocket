@@ -88,6 +88,9 @@ class NitroPlayerMediaBrowserService : MediaBrowserServiceCompat() {
 
         fun isResumptionSupported(context: Context): Boolean = prefs(context).getBoolean(KEY_RESUMPTION, false)
 
+        /** Whether a play button can start the player from nothing: the app resumes, and something has played. */
+        fun hasTrackToResume(context: Context): Boolean = isResumptionSupported(context) && prefs(context).contains(KEY_RECENT_MEDIA_ID)
+
         private fun prefs(context: Context) = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 
@@ -132,11 +135,12 @@ class NitroPlayerMediaBrowserService : MediaBrowserServiceCompat() {
         NitroPlayerLogger.log("MediaBrowserService", "📂 NitroPlayerMediaBrowserService: onGetRoot called from $clientPackageName")
 
         // Browse items hold the library and authenticated artwork URLs, so only callers Android trusts with media control
-        // (the system, MEDIA_CONTENT_CONTROL holders, enabled notification listeners such as Android Auto) get a root
+        // (the system, MEDIA_CONTENT_CONTROL holders, enabled notification listeners such as Android Auto) and the vehicle apps in CarApps get a root
         val trusted =
             clientUid == Process.myUid() ||
                 clientUid == Process.SYSTEM_UID ||
-                MediaSessionManager.getSessionManager(this).isTrustedForMediaControl(currentBrowserInfo)
+                MediaSessionManager.getSessionManager(this).isTrustedForMediaControl(currentBrowserInfo) ||
+                CarApps.isKnown(this, clientPackageName)
         if (!trusted) {
             NitroPlayerLogger.log("MediaBrowserService", "🚫 NitroPlayerMediaBrowserService: refused $clientPackageName")
             return null

@@ -207,8 +207,9 @@ class MediaSessionManager(
         val session = mediaSession ?: return
         val standard = currentStandardButtons()
         standardButtons = standard
-        // Preferences replace Media3's default layout — prev/next must be declared or they vanish,
-        // and are left out only when they'd do nothing (see currentStandardButtons).
+        // Previous / next are left to Media3, which shows them while the player offers those commands. A button
+        // declared for their slot takes ACTION_SKIP_TO_NEXT / PREVIOUS out of the session's playback state, and
+        // controllers that check it before skipping (Honda RoadSync) then do nothing.
         // Compact only shows BACK / play-pause / FORWARD, so the ±N skips go to OVERFLOW; left in
         // the forward slot they push Next out of the compact notification entirely.
         val preserved = session.mediaButtonPreferences.filterNot { it.isManagedButton() || it.sessionCommand != null }
@@ -234,26 +235,9 @@ class MediaSessionManager(
                     .setSlots(CommandButton.SLOT_OVERFLOW)
                     .build()
             }
-        val navigation = listOfNotNull(previousTrackButton().takeIf { standard.previous }, nextTrackButton().takeIf { standard.next })
         val skips = if (standard.skip) listOf(skipBackButton(), skipForwardButton()) else emptyList()
-        session.setMediaButtonPreferences(navigation + configured + custom + skips + preserved)
+        session.setMediaButtonPreferences(configured + custom + skips + preserved)
     }
-
-    private fun previousTrackButton(): CommandButton =
-        CommandButton
-            .Builder(CommandButton.ICON_PREVIOUS)
-            .setPlayerCommand(Player.COMMAND_SEEK_TO_PREVIOUS)
-            .setSlots(CommandButton.SLOT_BACK)
-            .setDisplayName(context.getString(R.string.nitro_player_previous_track))
-            .build()
-
-    private fun nextTrackButton(): CommandButton =
-        CommandButton
-            .Builder(CommandButton.ICON_NEXT)
-            .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT)
-            .setSlots(CommandButton.SLOT_FORWARD)
-            .setDisplayName(context.getString(R.string.nitro_player_next_track))
-            .build()
 
     private fun skipBackButton(): CommandButton =
         CommandButton

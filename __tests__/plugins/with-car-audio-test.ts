@@ -85,6 +85,28 @@ describe("addAndroidAutoEntries", () => {
     ]);
   });
 
+  it("takes play buttons and shows the app to those that look for them", () => {
+    const { application } = addAndroidAutoEntries(manifest()).manifest;
+
+    expect(application[0].receiver).toEqual([
+      {
+        $: {
+          "android:name":
+            "com.margelo.nitro.nitroplayer.media.NitroPlayerMediaButtonReceiver",
+          "android:exported": "true",
+          "tools:ignore": "ExportedReceiver",
+        },
+        "intent-filter": [
+          {
+            action: [
+              { $: { "android:name": "android.intent.action.MEDIA_BUTTON" } },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
   it("declares the tools namespace the service's lint opt-out uses", () => {
     expect(addAndroidAutoEntries(manifest()).manifest.$["xmlns:tools"]).toBe(
       "http://schemas.android.com/tools",
@@ -97,5 +119,6 @@ describe("addAndroidAutoEntries", () => {
 
     expect(application[0]["meta-data"]).toHaveLength(1);
     expect(application[0].service).toHaveLength(2);
+    expect(application[0].receiver).toHaveLength(1);
   });
 });

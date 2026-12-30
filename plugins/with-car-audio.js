@@ -10,6 +10,7 @@ const {
 
 /**
  * Declares the app to CarPlay and Android Auto; the audio engine draws both.
+ * Vehicle apps such as Honda RoadSync read the same Android entries.
  * A device build signs only for an App ID with CarPlay audio turned on, which
  * needs Apple's approval; Simulator builds don't check it.
  */
@@ -24,6 +25,8 @@ const CARPLAY_AUDIO_ENTITLEMENT = "com.apple.developer.carplay-audio";
 
 const BROWSER_SERVICE =
   "com.margelo.nitro.nitroplayer.media.NitroPlayerMediaBrowserService";
+const MEDIA_BUTTON_RECEIVER =
+  "com.margelo.nitro.nitroplayer.media.NitroPlayerMediaButtonReceiver";
 const CAR_APP_META_DATA = "com.google.android.gms.car.application";
 const AUTOMOTIVE_APP_DESC = `<?xml version="1.0" encoding="utf-8"?>
 <automotiveApp>
@@ -47,7 +50,10 @@ function addCarPlayScene(infoPlist) {
   };
 }
 
-/** Add the media browser service and the car meta-data, once each. */
+/**
+ * Add the media browser service, the media button receiver and the car
+ * meta-data, once each. Media3 throws if the app has two such receivers.
+ */
 function addAndroidAutoEntries(androidManifest) {
   const manifest = androidManifest.manifest;
   manifest.$["xmlns:tools"] ??= "http://schemas.android.com/tools";
@@ -80,6 +86,28 @@ function addAndroidAutoEntries(androidManifest) {
             {
               $: { "android:name": "android.media.browse.MediaBrowserService" },
             },
+          ],
+        },
+      ],
+    });
+  }
+
+  const receivers = (application.receiver ??= []);
+  if (
+    !receivers.some(
+      (entry) => entry.$["android:name"] === MEDIA_BUTTON_RECEIVER,
+    )
+  ) {
+    receivers.push({
+      $: {
+        "android:name": MEDIA_BUTTON_RECEIVER,
+        "android:exported": "true",
+        "tools:ignore": "ExportedReceiver",
+      },
+      "intent-filter": [
+        {
+          action: [
+            { $: { "android:name": "android.intent.action.MEDIA_BUTTON" } },
           ],
         },
       ],

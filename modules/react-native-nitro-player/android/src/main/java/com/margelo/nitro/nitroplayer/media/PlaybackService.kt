@@ -23,6 +23,7 @@ import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.margelo.nitro.nitroplayer.core.NitroPlayerLogger
+import com.margelo.nitro.nitroplayer.core.addSkipCommands
 import com.margelo.nitro.nitroplayer.core.checkUpcomingTracksForUrls
 import com.margelo.nitro.nitroplayer.core.currentPlaysStream
 import com.margelo.nitro.nitroplayer.core.pendingStreamSeekMs
@@ -238,11 +239,13 @@ class NitroPlayerPlaybackService : MediaSessionService() {
                 override fun isCurrentMediaItemSeekable(): Boolean = super.isCurrentMediaItemSeekable() || playsStream()
 
                 override fun getAvailableCommands(): Player.Commands {
-                    val commands = super.getAvailableCommands()
-                    return if (playsStream()) commands.buildUpon().addAll(*STREAM_SEEK_COMMANDS).build() else commands
+                    val commands = super.getAvailableCommands().buildUpon()
+                    if (playsStream()) commands.addAll(*STREAM_SEEK_COMMANDS)
+                    trackPlayerCore?.addSkipCommands(commands)
+                    return commands.build()
                 }
 
-                override fun isCommandAvailable(command: Int): Boolean = super.isCommandAvailable(command) || (command in STREAM_SEEK_COMMANDS && playsStream())
+                override fun isCommandAvailable(command: Int): Boolean = availableCommands.contains(command)
 
                 override fun seekTo(positionMs: Long) {
                     if (!seekStream(positionMs)) super.seekTo(positionMs)

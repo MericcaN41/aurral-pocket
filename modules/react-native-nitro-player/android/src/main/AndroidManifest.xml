@@ -24,6 +24,8 @@
             android:name="androidx.car.app.connection.provider"
             android:authorities="androidx.car.app.connection"
             tools:ignore="MissingClass" />
+        <!-- Honda RoadSync, so its signing certificate can be read (see CarApps) -->
+        <package android:name="com.honda.ms.dm.sab" />
     </queries>
 
     <application>

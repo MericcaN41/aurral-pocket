@@ -121,6 +121,20 @@ internal fun TrackPlayerCore.canSkipToPreviousOnQueue(): Boolean {
         (currentRepeatMode == RepeatMode.PLAYLIST && currentTracks.size > 1)
 }
 
+/** Offers next / previous by the logical queue: ExoPlayer's own answer only covers its window. */
+internal fun TrackPlayerCore.addSkipCommands(commands: Player.Commands.Builder) {
+    if (!isExoInitialized) return
+    val next = canSkipToNextOnQueue()
+    val previous = canSkipToPreviousOnQueue()
+    commands
+        .removeAll(*NEXT_COMMANDS, *PREVIOUS_COMMANDS)
+        .apply { if (next) addAll(*NEXT_COMMANDS) }
+        .apply { if (previous) addAll(*PREVIOUS_COMMANDS) }
+}
+
+private val NEXT_COMMANDS = intArrayOf(Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+private val PREVIOUS_COMMANDS = intArrayOf(Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+
 internal fun TrackPlayerCore.skipToPreviousOnQueue() {
     val currentPosition = trackPositionMs()
     when {
