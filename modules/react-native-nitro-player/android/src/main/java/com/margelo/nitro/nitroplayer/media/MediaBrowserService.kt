@@ -135,12 +135,11 @@ class NitroPlayerMediaBrowserService : MediaBrowserServiceCompat() {
         NitroPlayerLogger.log("MediaBrowserService", "📂 NitroPlayerMediaBrowserService: onGetRoot called from $clientPackageName")
 
         // Browse items hold the library and authenticated artwork URLs, so only callers Android trusts with media control
-        // (the system, MEDIA_CONTENT_CONTROL holders, enabled notification listeners such as Android Auto) and the vehicle apps in CarApps get a root
+        // (the system, MEDIA_CONTENT_CONTROL holders, enabled notification listeners such as Android Auto) get a root
         val trusted =
             clientUid == Process.myUid() ||
                 clientUid == Process.SYSTEM_UID ||
-                MediaSessionManager.getSessionManager(this).isTrustedForMediaControl(currentBrowserInfo) ||
-                CarApps.isKnown(this, clientPackageName)
+                MediaSessionManager.getSessionManager(this).isTrustedForMediaControl(currentBrowserInfo)
         if (!trusted) {
             NitroPlayerLogger.log("MediaBrowserService", "🚫 NitroPlayerMediaBrowserService: refused $clientPackageName")
             return null
